@@ -1,0 +1,51 @@
+name: Pull yt-dlp upstream
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: pull-yt-dlp
+
+jobs:
+  sync:
+    if: github.repository == 'JonasGessner/yt-dlp' && github.ref == 'refs/heads/full-youtube-info'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream master and keep only the fork's workflows
+        shell: bash
+        run: |
+          # Preserve upstream history while keeping workflow definitions local to this fork.
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags https://github.com/yt-dlp/yt-dlp.git refs/heads/master
+          upstream=$(git rev-parse FETCH_HEAD)
+
+          if ! git merge-base --is-ancestor "$upstream" HEAD; then
+            if ! git merge --no-ff --no-commit "$upstream"; then
+              # Only workflow conflicts can be resolved automatically.
+              git rev-parse --verify MERGE_HEAD
+              [[ -n "$(git ls-files --unmerged)" ]]
+            fi
+            git rm -rfq -- .github/workflows
+            git restore --source=HEAD --staged --worktree -- .github/workflows
+            conflicts=$(git diff --name-only --diff-filter=U)
+            if [[ -n "$conflicts" ]]; then
+              echo '::error::Upstream merge needs manual conflict resolution'
+              printf '%s\n' "$conflicts"
+              exit 1
+            fi
+            git diff --cached --exit-code HEAD -- .github/workflows
+            git commit -m 'Merge yt-dlp upstream master into full-youtube-info'
+          fi
+
+          git push origin HEAD:refs/heads/full-youtube-info
